@@ -1,8 +1,3 @@
-# EKS 클러스터 인증 정보 가져오기
-data "aws_eks_cluster_auth" "this" {
-  name = aws_eks_cluster.main.name
-}
-
 # 로컬 변수 선언
 locals {
   lb_controller_iam_role_name        = "eks-aws-lb-ctrl"
@@ -72,6 +67,7 @@ resource "helm_release" "lbc" {
 
   depends_on = [
     aws_iam_role_policy.controller,
-    aws_eks_node_group.main
+    aws_eks_node_group.main,
+    null_resource.update_kubeconfig
   ]
 }

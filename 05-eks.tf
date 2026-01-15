@@ -29,7 +29,7 @@ resource "aws_security_group_rule" "cluster_ingress_workstation_https" {
 resource "aws_eks_cluster" "main" {
   name     = var.cluster_name
   role_arn = aws_iam_role.eks_cluster.arn
-  version  = "1.29"
+  version  = "1.34"
 
   vpc_config {
     subnet_ids              = concat(aws_subnet.private[*].id, aws_subnet.public[*].id)
@@ -37,6 +37,16 @@ resource "aws_eks_cluster" "main" {
     endpoint_private_access = true
     endpoint_public_access  = true
     public_access_cidrs     = ["0.0.0.0/0"]
+  }
+
+  # 액세스 방식을 API_AND_CONFIG_MAP으로 설정
+  access_config {
+    authentication_mode                         = "API_AND_CONFIG_MAP"
+    bootstrap_cluster_creator_admin_permissions = false
+  }
+
+  lifecycle {
+    ignore_changes = [access_config[0].bootstrap_cluster_creator_admin_permissions]
   }
 
   depends_on = [
@@ -92,34 +102,68 @@ resource "aws_eks_node_group" "main" {
   }
 }
 
-# ConfigMap for aws-auth (Kubernetes 리소스로 관리)
-resource "kubernetes_config_map_v1_data" "aws_auth" {
-  metadata {
-    name      = "aws-auth"
-    namespace = "kube-system"
+# ConfigMap for aws-auth (kubectl로 관리)
+resource "null_resource" "aws_auth_configmap" {
+  provisioner "local-exec" {
+    command = <<-EOT
+      $env:AWS_REGION = "${var.aws_region}"
+      aws eks update-kubeconfig --region ${var.aws_region} --name ${aws_eks_cluster.main.name}
+      Start-Sleep -Seconds 10
+      @"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-auth
+  namespace: kube-system
+data:
+  mapRoles: |
+    - rolearn: ${aws_iam_role.eks_node_group.arn}
+      username: system:node:{{EC2PrivateDNSName}}
+      groups:
+      - system:bootstrappers
+      - system:nodes
+  mapUsers: |
+    - userarn: ${data.aws_iam_user.cluster_admin.arn}
+      username: ${var.iam_user_name}
+      groups:
+      - system:masters
+"@ | kubectl apply -f -
+    EOT
+    interpreter = ["PowerShell", "-Command"]
   }
 
-  data = {
-    mapRoles = yamlencode([
-      {
-        rolearn  = aws_iam_role.eks_node_group.arn
-        username = "system:node:{{EC2PrivateDNSName}}"
-        groups   = ["system:bootstrappers", "system:nodes"]
-      }
-    ])
-    mapUsers = yamlencode([
-      {
-        userarn  = data.aws_iam_user.cluster_admin.arn
-        username = var.iam_user_name
-        groups   = ["system:masters"]
-      }
-    ])
+  triggers = {
+    cluster_name = aws_eks_cluster.main.name
+    node_role    = aws_iam_role.eks_node_group.arn
+    user_arn     = data.aws_iam_user.cluster_admin.arn
   }
-
-  force = true
 
   depends_on = [
     aws_eks_cluster.main,
-    aws_eks_node_group.main
+    aws_eks_node_group.main,
+    null_resource.update_kubeconfig
   ]
+}
+
+# EKS Access Entry for cluster admin user (oolralra)
+# system:masters는 예약된 그룹이므로 빈 배열로 설정하고 Policy로 권한 부여
+resource "aws_eks_access_entry" "cluster_admin" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = data.aws_iam_user.cluster_admin.arn
+  type          = "STANDARD"
+
+  depends_on = [aws_eks_cluster.main]
+}
+
+# EKS Access Policy Association - Cluster Admin
+resource "aws_eks_access_policy_association" "cluster_admin" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = data.aws_iam_user.cluster_admin.arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+
+  depends_on = [aws_eks_access_entry.cluster_admin]
 }

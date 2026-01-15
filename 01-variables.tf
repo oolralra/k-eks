@@ -31,7 +31,7 @@ variable "node_instance_type" {
 variable "node_min_size" {
   description = "Minimum number of nodes"
   type        = number
-  default     = 2
+  default     = 1
 }
 
 variable "node_max_size" {

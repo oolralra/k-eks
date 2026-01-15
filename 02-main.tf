@@ -3,15 +3,15 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
+      version = "~> 5.82"
     }
     helm = {
       source  = "hashicorp/helm"
-      version = "~> 2.12"
+      version = "~> 2.16"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"
-      version = "~> 2.25"
+      version = "~> 2.35"
     }
     tls = {
       source  = "hashicorp/tls"
@@ -19,7 +19,7 @@ terraform {
     }
     http = {
       source  = "hashicorp/http"
-      version = "~> 3.0"
+      version = "~> 3.4"
     }
   }
 }
@@ -35,17 +35,26 @@ data "aws_availability_zones" "available" {
 
 data "aws_caller_identity" "current" {}
 
-# Kubernetes provider configuration - only after cluster is ready
+# EKS 클러스터 인증 정보
+data "aws_eks_cluster" "main" {
+  name = aws_eks_cluster.main.name
+}
+
+data "aws_eks_cluster_auth" "main" {
+  name = aws_eks_cluster.main.name
+}
+
+# Kubernetes provider configuration - 클러스터 생성자 권한 사용
 provider "kubernetes" {
-  host                   = try(aws_eks_cluster.main.endpoint, "")
-  cluster_ca_certificate = try(base64decode(aws_eks_cluster.main.certificate_authority[0].data), "")
-  token                  = try(data.aws_eks_cluster_auth.this.token, "")
+  host                   = data.aws_eks_cluster.main.endpoint
+  cluster_ca_certificate = base64decode(data.aws_eks_cluster.main.certificate_authority[0].data)
+  token                  = data.aws_eks_cluster_auth.main.token
 }
 
 provider "helm" {
   kubernetes {
-    host                   = try(aws_eks_cluster.main.endpoint, "")
-    cluster_ca_certificate = try(base64decode(aws_eks_cluster.main.certificate_authority[0].data), "")
-    token                  = try(data.aws_eks_cluster_auth.this.token, "")
+    host                   = data.aws_eks_cluster.main.endpoint
+    cluster_ca_certificate = base64decode(data.aws_eks_cluster.main.certificate_authority[0].data)
+    token                  = data.aws_eks_cluster_auth.main.token
   }
 }
